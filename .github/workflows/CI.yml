@@ -21,7 +21,7 @@ jobs:
           - "1.10.8"
           - "1"
         os:
-          - ubuntu-latest
+          - ubuntu-24.04
         arch:
           - x64
     steps:
