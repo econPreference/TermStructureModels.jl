@@ -144,15 +144,16 @@ function proposal_kappaQ2(yields, macros, mean_phi_const, rho, prior_kappaQ_, ta
     println("Optimizing posterior mode...")
     flush(stdout)
     if proposal_NM_maxiter >= 1
-        opt = optimize(u -> -logpost(transform(u)), u, NelderMead(), Optim.Options(iterations=proposal_NM_maxiter, show_trace=true))
+        opt = optimize(u -> -logpost(transform(u)) - sum(u[1:dQ]), u, NelderMead(), Optim.Options(iterations=proposal_NM_maxiter, show_trace=true))
         u = Optim.minimizer(opt)
     end
-    opt = optimize(u -> -logpost(transform(u)), u, LBFGS(), Optim.Options(show_trace=true); autodiff=AutoForwardDiff())
-    z_mode = transform(Optim.minimizer(opt))
+    opt = optimize(u -> -logpost(transform(u)) - sum(u[1:dQ]), u, LBFGS(), Optim.Options(show_trace=true); autodiff=AutoForwardDiff())
+    u_mode = Optim.minimizer(opt)
+    z_mode = transform(u_mode)
     println("Computing proposal Hessian...")
     flush(stdout)
-    objective = TwiceDifferentiable(z -> -logpost(z), z_mode; autodiff=AutoForwardDiff())
-    inv_hess = Symmetric(inv(Optim.hessian!(objective, z_mode)))
+    objective = TwiceDifferentiable(u -> -logpost(transform(u)) - sum(u[1:dQ]), u_mode; autodiff=AutoForwardDiff())
+    inv_hess = Symmetric(inv(Optim.hessian!(objective, u_mode)))
     inv_V_other = inv(inv_hess[dQ+1:end, dQ+1:end])
     B = inv_hess[1:dQ, dQ+1:end] * inv_V_other
     V_cond = Matrix(Symmetric(inv_hess[1:dQ, 1:dQ] - B * inv_hess[dQ+1:end, 1:dQ]))
@@ -162,7 +163,7 @@ function proposal_kappaQ2(yields, macros, mean_phi_const, rho, prior_kappaQ_, ta
         delta = other_params(kQ_infty_, phi_, varFF_, SigmaO_) - z_mode[dQ+1:end]
         df = 15 + length(delta)
         scale = (15 + delta' * inv_V_other * delta) / df
-        return MvTDist(df, z_mode[1:dQ] + B * delta, scale * V_cond)
+        return MvTDist(df, u_mode[1:dQ] + B * delta, scale * V_cond)
     end
 
     phi_mode, varFF_mode = copy(phi), copy(varFF)
@@ -179,35 +180,31 @@ end
     post_kappaQ2(yields, prior_kappaQ_, tau_n; kappaQ, kQ_infty, phi, varFF, SigmaO, data_scale, pca_loadings, proposal_dist)
 This function conducts the tailored independent Metropolis-Hastings algorithm for the reparameterized `kappaQ` under the unrestricted JSZ form. The proposal conditions the initial joint Student t approximation on the current values of the other parameters.
 - Reparameterization:
-    kappaQ = cumsum(x)
-    x = [kappaQ[1]; diff(kappaQ)]
-- Jacobian: a lower triangular matrix of ones.
-- The determinant = 1
+    kappaQ = cumsum([1 - exp(u[1]); -exp.(u[2:end])])
+    u = [log(1 - kappaQ[1]); log.(-diff(kappaQ))]
+- The log determinant of the Jacobian = sum(u)
 """
 function post_kappaQ2(yields, prior_kappaQ_, tau_n; kappaQ, kQ_infty, phi, varFF, SigmaO, data_scale, pca_loadings, proposal_dist)
 
-    function logpost(x)
-        kappaQ_logpost = cumsum(x)
+    function logpost(u)
+        kappaQ_logpost = cumsum([1 - exp(u[1]); -exp.(u[2:end])])
         logprior = 0.0
         for i in eachindex(prior_kappaQ_)
             logprior += logpdf(prior_kappaQ_[i], kappaQ_logpost[i])
         end
         logprior == -Inf && return -Inf
         loglik = loglik_mea(yields, tau_n; kappaQ=kappaQ_logpost, kQ_infty, phi, varFF, SigmaO, data_scale, pca_loadings)
-        return loglik + logprior
+        return loglik + logprior + sum(u)
     end
 
     # Independent MH step
-    x = [kappaQ[1]; diff(kappaQ)]
+    u = [log(1 - kappaQ[1]); log.(-diff(kappaQ))]
     proposal_dist_ = proposal_dist(kQ_infty, phi, varFF, SigmaO)
-    x_prop = rand(proposal_dist_)
-    kappaQ_prop = cumsum(x_prop)
-    if !(sort(kappaQ_prop, rev=true) == kappaQ_prop && kappaQ_prop[1] < 1.0)
-        return kappaQ, false
-    end
-    logpost_prop = logpost(x_prop)
+    u_prop = rand(proposal_dist_)
+    kappaQ_prop = cumsum([1 - exp(u_prop[1]); -exp.(u_prop[2:end])])
+    logpost_prop = logpost(u_prop)
     logpost_prop == -Inf && return kappaQ, false
-    log_MHPr = min(0.0, logpost_prop + logpdf(proposal_dist_, x) - logpost(x) - logpdf(proposal_dist_, x_prop))
+    log_MHPr = min(0.0, logpost_prop + logpdf(proposal_dist_, u) - logpost(u) - logpdf(proposal_dist_, u_prop))
     if log(rand()) < log_MHPr
         return kappaQ_prop, true
     else
