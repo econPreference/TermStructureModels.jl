@@ -267,7 +267,7 @@ end
     post_kappaQ_phi_varFF_q_nu0(yields, macros, tau_n, mean_phi_const, rho, prior_q, prior_nu0, prior_diff_kappaQ; phi, psi, psi_const, varFF, q, nu0, kappaQ, kQ_infty, SigmaO, fix_const_PC1, data_scale, pca_loadings, sampler, chain, is_warmup)
 Full-conditional posterior sampler for `kappaQ`, `phi` and `varFF`
 # Input
-- `prior_q`: The 4 by 2 matrix that contains the prior distribution for q. All entries should be objects in `Distributions.jl`.
+- `prior_q`: The 5 by 2 matrix that contains the prior distribution for q. All entries should be objects in `Distributions.jl`.
 - `prior_nu0`: The prior distribution for nu0 - (dP + 1). It should be an object in `Distributions.jl`.
 - `prior_diff_kappaQ` is a vector of the truncated normals(`Distributions.truncated(Distributions.Normal(), lower, upper)`). It has a prior for `[kappaQ[1]; diff(kappaQ)]`.
 - When `fix_const_PC1==true`, the first element in a constant term in the orthogonalized VAR is fixed to its prior mean during the posterior sampling.
@@ -305,7 +305,7 @@ function post_kappaQ_phi_varFF_q_nu0(yields, macros, tau_n, mean_phi_const, rho,
     updated_q_idx = findall(x -> !(x isa Dirac), prior_q)
 
     if isempty(chain)
-        chain = Vector{MCMCChains.Chains}(undef, length(sampler))
+        chain = Vector{VNChain}(undef, length(sampler))
     end
     for j in eachindex(sampler)
         if j == 1
@@ -325,16 +325,16 @@ function post_kappaQ_phi_varFF_q_nu0(yields, macros, tau_n, mean_phi_const, rho,
         end
 
         if !isassigned(chain, j)
-            chain[j] = Turing.sample(NUTS_model_, sampler[j], 2; initial_params=Turing.InitFromParams(initial_params), chain_type=MCMCChains.Chains, save_state=true, progress=false)
+            chain[j] = Turing.sample(NUTS_model_, sampler[j], 2; initial_params=Turing.InitFromParams(initial_params), chain_type=VNChain, save_state=true, progress=false)
         else
-            state = Turing.Inference.loadstate(chain[j])
+            state = only(Turing.Inference.loadstate(chain[j]))
             state = Turing.Inference.gibbs_update_state!!(sampler[j], state, NUTS_model_, Turing.Inference.gibbs_get_parameter_values(state))
             chain[j] = Turing.AbstractMCMC.mcmcsample(
                 Random.default_rng(),
                 NUTS_model_,
                 sampler[j],
                 1;
-                chain_type=MCMCChains.Chains,
+                chain_type=VNChain,
                 initial_state=state,
                 progress=false,#Turing.PROGRESS[],
                 nadapts=is_warmup ? state.i + 1 : 0,
@@ -346,13 +346,13 @@ function post_kappaQ_phi_varFF_q_nu0(yields, macros, tau_n, mean_phi_const, rho,
         end
 
         if j == 1
-            kappaQ = group(chain[j], :diff_kappaQ).value |> x -> x[end, :, 1] |> cumsum
+            kappaQ = chain[j][:diff_kappaQ][end, 1] |> cumsum
         elseif j <= dQ + 1
-            phi[j-1, 1:(1+p*dP+j-2)] = group(chain[j], :phiQ).value |> x -> x[end, :, 1]
-            varFF[j-1] = group(chain[j], :varFFQ).value[end, 1, 1]
+            phi[j-1, 1:(1+p*dP+j-2)] = chain[j][:phiQ][end, 1]
+            varFF[j-1] = chain[j][:varFFQ][end, 1]
         else
-            q[updated_q_idx] = group(chain[j], :updated_q).value |> x -> x[end, :, 1]
-            nu0 = group(chain[j], :net_nu0).value[end, 1, 1] + (dP + 1)
+            q[updated_q_idx] = chain[j][:updated_q][end, 1]
+            nu0 = chain[j][:net_nu0][end, 1] + (dP + 1)
         end
     end
 
