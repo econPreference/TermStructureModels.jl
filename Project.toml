@@ -22,7 +22,7 @@ StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [compat]
-AdvancedHMC = "0.8.0"
+AdvancedHMC = "0.8.0, 0.9"
 AxisArrays = "0.4.7"
 BlackBoxOptim = "0.6"
 Conda = "1"
